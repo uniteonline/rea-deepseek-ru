@@ -46,8 +46,8 @@ test('buildOpenCodeConfigPatch merges modelseed DeepSeek + official rea-agents M
   assert.equal(patched.theme, 'dark');
   assert.deepEqual(patched.mcp.other, existing.mcp.other);
   assert.deepEqual(patched.mcp.rea.command, ['npx', '-y', 'rea-agents@latest', 'mcp']);
-  assert.equal(patched.provider.modelseed.options.baseURL, 'https://ruapi.modelseed.dev/v1');
-  assert.equal(patched.provider.modelseed.options.apiKey, 'sk-test-placeholder');
+  assert.equal(patched.providers.modelseed.settings.baseURL, 'https://ruapi.modelseed.dev/v1');
+  assert.equal(patched.providers.modelseed.settings.apiKey, 'sk-test-placeholder');
   assert.equal(patched.model, `modelseed/${RECOMMENDED_MODELS.fast}`);
 });
 

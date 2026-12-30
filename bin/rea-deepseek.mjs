@@ -1,9 +1,17 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
+import {
+  fetchLiveModels,
+  loadAuthProfile,
+  openBrowserUrl,
+  pollDeviceLogin,
+  saveAuthProfile,
+  startDeviceLogin,
+} from '../lib/auth.mjs';
 import { collectDiagnostics } from '../lib/env.mjs';
 import { buildEnglishPromptPack, buildRussianPromptPack, RECOMMENDED_MODELS } from '../lib/prompts.mjs';
-import { normalizeBaseUrl, runOfficialReaMcp, runSetupFlow } from '../lib/setup.mjs';
+import { normalizeBaseUrl, runOfficialReaMcp, runSetupFlow, writeOpenCodeConfig } from '../lib/setup.mjs';
 
 function parseCliArgs(argv) {
   const args = {
@@ -101,8 +109,11 @@ ${t(lang, 'Команды:', 'Commands:')}
   rea-deepseek doctor [--json] [--lang ru|en]
       ${t(lang, 'Проверить Node.js (>=22.23.4), npx, Ghidra/Java и найденные ИИ-клиенты', 'Inspect Node.js (>=22.23.4), npx, Ghidra/Java and installed AI agents')}
 
+  rea-deepseek login [--base-url <url>] [--lang ru|en]
+      ${t(lang, 'Войти в аккаунт Modelseed через браузер (Device Flow), получить API-ключ и синхронизировать модели DeepSeek + Gemini 4', 'Sign in to Modelseed via browser (Device Flow), store API key locally, and sync DeepSeek + Gemini 4 models')}
+
   rea-deepseek setup [--preset modelseed] [--base-url <url>] [--client <auto|opencode|claude_code|codex|cursor|dsh>] [--dry-run]
-      ${t(lang, 'Установить русские Clean-Room промпты, настроить DeepSeek (Modelseed) и запустить официальный npx rea-agents@latest setup', 'Install Clean-Room prompts, wire DeepSeek (Modelseed), and launch official npx rea-agents@latest setup')}
+      ${t(lang, 'Установить русские Clean-Room промпты, настроить DeepSeek + Gemini 4 (Modelseed) и запустить официальный npx rea-agents@latest setup', 'Install Clean-Room prompts, wire DeepSeek + Gemini 4 (Modelseed), and launch official npx rea-agents@latest setup')}
 
   rea-deepseek prompts [--lang ru|en]
       ${t(lang, 'Вывести готовые промпты для анализа Electron, сайтов/HAR и нативных бинарников', 'Print ready-to-paste Clean-Room prompts for Electron, Web/HAR, and native binaries')}
@@ -112,23 +123,66 @@ ${t(lang, 'Команды:', 'Commands:')}
 `);
 }
 
+async function runBrowserLogin(args) {
+  printBanner(args.lang);
+  const baseUrl = normalizeBaseUrl(args.baseUrl || (args.lang === 'en' ? 'https://api.modelseed.dev/v1' : 'https://ruapi.modelseed.dev/v1'));
+  console.log(`\n${t(args.lang, 'Запрос кода входа в Modelseed...', 'Requesting Modelseed browser sign-in code...')}`);
+  const started = await startDeviceLogin({ label: 'REA x DeepSeek CLI' });
+  const opened = openBrowserUrl(started.verifyUrl);
+  console.log(`\n${t(args.lang, 'Код подтверждения', 'Verification code')}: ${started.userCode}`);
+  console.log(`${t(args.lang, 'Ссылка для входа ', 'Sign-in URL      ')}: ${started.verifyUrl}`);
+  if (opened) {
+    console.log(t(args.lang, '(Браузер открыт автоматически — подтвердите подключение устройства)', '(Browser opened automatically — approve this device to continue)'));
+  }
+  process.stdout.write(t(args.lang, 'Ожидание подтверждения...', 'Waiting for approval...'));
+  const approved = await pollDeviceLogin({
+    deviceCode: started.deviceCode,
+    intervalSec: started.interval,
+    expiresInSec: started.expiresIn,
+    onTick: () => process.stdout.write('.'),
+  });
+  console.log('');
+  const saved = saveAuthProfile({
+    apiKey: approved.apiKey,
+    baseUrl,
+    account: approved.account,
+    deviceId: approved.deviceId,
+  });
+  const liveModels = await fetchLiveModels({ baseUrl, apiKey: approved.apiKey });
+  const oc = writeOpenCodeConfig({
+    baseUrl,
+    apiKey: approved.apiKey,
+    model: args.model,
+    liveModels,
+  });
+  const who = approved.account?.email || approved.account?.username || 'Modelseed';
+  console.log(`\n[OK] ${t(args.lang, `Вход выполнен (${who}). Ключ сохранён локально`, `Signed in (${who}). Key stored locally`)}: ${saved.path}`);
+  console.log(`[OK] ${t(args.lang, 'Модели DeepSeek + Gemini 4 записаны в OpenCode', 'DeepSeek + Gemini 4 models synced to OpenCode')}: ${oc.path} (${liveModels.length ? `${liveModels.length} live` : 'presets'})`);
+  return { ...approved, baseUrl, liveModels };
+}
+
 async function runInteractiveMenu(args) {
   const diag = collectDiagnostics();
   printDoctor(diag, args.lang);
+  const savedAuth = loadAuthProfile();
+  const effectiveKey = args.apiKey || savedAuth?.apiKey || '';
+  const effectiveBaseUrl = normalizeBaseUrl(args.baseUrl || savedAuth?.baseUrl || (args.lang === 'en' ? 'https://api.modelseed.dev/v1' : 'https://ruapi.modelseed.dev/v1'));
 
   if (args.auto || !input.isTTY) {
+    const liveModels = effectiveKey ? await fetchLiveModels({ baseUrl: effectiveBaseUrl, apiKey: effectiveKey }) : [];
     const res = runSetupFlow({
       preset: args.preset || 'modelseed',
-      baseUrl: args.baseUrl,
-      apiKey: args.apiKey,
+      baseUrl: effectiveBaseUrl,
+      apiKey: effectiveKey,
       model: args.model,
+      liveModels,
       client: args.client,
       dryRun: args.dryRun,
       skipReaInstall: args.skipReaInstall,
     });
     console.log(`\n[OK] ${t(args.lang, 'Промпты сохранены в', 'Prompt packs saved to')}: ${res.prompts.ruPath}`);
     if (res.opencodeResult) {
-      console.log(`[OK] OpenCode config: ${res.opencodeResult.path} (dryRun=${res.opencodeResult.dryRun})`);
+      console.log(`[OK] OpenCode config (DeepSeek + Gemini 4): ${res.opencodeResult.path} (dryRun=${res.opencodeResult.dryRun})`);
     }
     if (res.reaResult) {
       console.log(`[${res.reaResult.ok ? 'OK' : '!'}] Official REA setup: ${res.reaResult.command}`);
@@ -141,42 +195,49 @@ async function runInteractiveMenu(args) {
     console.log('\n------------------------------------------------------------------');
     console.log(t(
       args.lang,
-      'Выберите действие:\n  [1] Запустить полную настройку (официальный npx rea-agents@latest setup + DeepSeek + русские промпты)\n  [2] Установить только русские Clean-Room промпты и конфиг OpenCode (Modelseed DeepSeek)\n  [3] Показать готовые русские промпты для старта\n  [0] Выход',
-      'Choose an action:\n  [1] Full setup (official npx rea-agents@latest setup + DeepSeek + prompt pack)\n  [2] Install prompt pack & OpenCode DeepSeek config only\n  [3] Print starter Clean-Room prompts\n  [0] Exit'
+      'Выберите действие:\n  [1] Запустить полную настройку (официальный npx rea-agents@latest setup + DeepSeek & Gemini 4 + русские промпты)\n  [2] Установить только русские Clean-Room промпты и конфиг OpenCode (DeepSeek + Gemini 4)\n  [3] Показать готовые русские промпты для старта\n  [4] Войти в Modelseed через браузер (получить API-ключ и синхронизировать DeepSeek + Gemini 4)\n  [0] Выход',
+      'Choose an action:\n  [1] Full setup (official npx rea-agents@latest setup + DeepSeek & Gemini 4 + prompt pack)\n  [2] Install prompt pack & OpenCode config (DeepSeek + Gemini 4) only\n  [3] Print starter Clean-Room prompts\n  [4] Sign in to Modelseed via browser (sync API key + DeepSeek & Gemini 4 models)\n  [0] Exit'
     ));
     const choice = (await rl.question('\n> ')).trim();
     if (choice === '1') {
+      const liveModels = effectiveKey ? await fetchLiveModels({ baseUrl: effectiveBaseUrl, apiKey: effectiveKey }) : [];
       const res = runSetupFlow({
         preset: args.preset || 'modelseed',
-        baseUrl: args.baseUrl,
-        apiKey: args.apiKey,
+        baseUrl: effectiveBaseUrl,
+        apiKey: effectiveKey,
         model: args.model,
+        liveModels,
         client: args.client,
         dryRun: args.dryRun,
       });
       console.log(`\n[OK] ${t(args.lang, 'Русские промпты сохранены', 'Russian prompts saved')}: ${res.prompts.ruPath}`);
       if (res.opencodeResult) {
-        console.log(`[OK] OpenCode: ${res.opencodeResult.path}`);
+        console.log(`[OK] OpenCode (DeepSeek + Gemini 4): ${res.opencodeResult.path}`);
       }
       if (res.reaResult && !res.reaResult.ok) {
         console.log(`[!] ${t(args.lang, 'Если возникла ошибка сети/Node, скопируйте вывод и спросите Alice в Modelseed Desktop.', 'If setup failed, ask Alice inside Modelseed Desktop with your diagnostics.')}`);
       }
     } else if (choice === '2') {
+      const liveModels = effectiveKey ? await fetchLiveModels({ baseUrl: effectiveBaseUrl, apiKey: effectiveKey }) : [];
       const res = runSetupFlow({
         preset: args.preset || 'modelseed',
-        baseUrl: args.baseUrl,
-        apiKey: args.apiKey,
+        baseUrl: effectiveBaseUrl,
+        apiKey: effectiveKey,
         model: args.model,
+        liveModels,
         client: 'opencode',
         configureOpenCode: true,
         skipReaInstall: true,
         dryRun: args.dryRun,
       });
       console.log(`\n[OK] ${t(args.lang, 'Промпты сохранены', 'Prompts saved')}: ${res.prompts.ruPath}`);
-      console.log(`[OK] OpenCode DeepSeek + REA MCP: ${res.opencodeResult?.path}`);
+      console.log(`[OK] OpenCode DeepSeek + Gemini 4 + REA MCP: ${res.opencodeResult?.path}`);
     } else if (choice === '3') {
-      const url = normalizeBaseUrl(args.baseUrl || 'https://ruapi.modelseed.dev/v1');
-      console.log('\n' + (args.lang === 'en' ? buildEnglishPromptPack({ baseUrl: url }) : buildRussianPromptPack({ baseUrl: url })));
+      console.log('\n' + (args.lang === 'en' ? buildEnglishPromptPack({ baseUrl: effectiveBaseUrl }) : buildRussianPromptPack({ baseUrl: effectiveBaseUrl })));
+    } else if (choice === '4') {
+      rl.close();
+      await runBrowserLogin(args);
+      return;
     }
   } finally {
     rl.close();
@@ -203,6 +264,10 @@ async function main() {
     console.log(args.lang === 'en' ? buildEnglishPromptPack({ baseUrl: url }) : buildRussianPromptPack({ baseUrl: url }));
     return;
   }
+  if (args.command === 'login') {
+    await runBrowserLogin(args);
+    return;
+  }
   if (args.command === 'mcp') {
     const exitCode = await runOfficialReaMcp();
     process.exit(exitCode);
@@ -212,11 +277,16 @@ async function main() {
       await runInteractiveMenu(args);
       return;
     }
+    const savedAuth = loadAuthProfile();
+    const effectiveKey = args.apiKey || savedAuth?.apiKey || '';
+    const effectiveBaseUrl = normalizeBaseUrl(args.baseUrl || savedAuth?.baseUrl || 'https://ruapi.modelseed.dev/v1');
+    const liveModels = effectiveKey ? await fetchLiveModels({ baseUrl: effectiveBaseUrl, apiKey: effectiveKey }) : [];
     const res = runSetupFlow({
       preset: args.preset || 'modelseed',
-      baseUrl: args.baseUrl,
-      apiKey: args.apiKey,
+      baseUrl: effectiveBaseUrl,
+      apiKey: effectiveKey,
       model: args.model,
+      liveModels,
       client: args.client,
       dryRun: args.dryRun,
       skipReaInstall: args.skipReaInstall,

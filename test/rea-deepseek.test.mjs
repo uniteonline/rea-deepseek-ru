@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { loadAuthProfile, mergeModelCatalog, saveAuthProfile } from '../lib/auth.mjs';
 import { isReaSupportedNode, parseSemver } from '../lib/env.mjs';
-import { buildRussianPromptPack, RECOMMENDED_MODELS } from '../lib/prompts.mjs';
+import { buildRussianPromptPack, DEFAULT_MODEL_PRESETS, RECOMMENDED_MODELS } from '../lib/prompts.mjs';
 import {
   buildOfficialReaCommand,
   buildOpenCodeConfigPatch,
@@ -50,6 +51,45 @@ test('buildOpenCodeConfigPatch merges modelseed DeepSeek + official rea-agents M
   assert.equal(patched.providers.modelseed.settings.baseURL, 'https://ruapi.modelseed.dev/v1');
   assert.equal(patched.providers.modelseed.settings.apiKey, 'sk-test-placeholder');
   assert.equal(patched.model, `modelseed/${RECOMMENDED_MODELS.fast}`);
+  const modelIds = patched.providers.modelseed.models.map((m) => m.id);
+  assert.ok(modelIds.includes('DeepSeek-V4.1-Flash-1214'));
+  assert.ok(modelIds.includes('deepseek-v4-pro'));
+  assert.ok(modelIds.includes('gemini-4-neon'));
+  assert.ok(modelIds.includes('gemini-4-carbon'));
+  assert.ok(modelIds.includes('gemini-4-hydrogen'));
+});
+
+test('mergeModelCatalog prioritizes DeepSeek & Gemini 4 and filters non-chat media/embed models', () => {
+  const merged = mergeModelCatalog(
+    ['seedance-2.5', 'seedream-5-0-pro', 'text-embedding-3-large', 'gemini-4-ultra', 'claude-sonnet-5-6'],
+    DEFAULT_MODEL_PRESETS,
+  );
+  const ids = merged.map((m) => m.id);
+  assert.ok(ids.includes('DeepSeek-V4.1-Flash-1214'));
+  assert.ok(ids.includes('gemini-4-neon'));
+  assert.ok(ids.includes('gemini-4-ultra'));
+  assert.ok(ids.includes('claude-sonnet-5-6'));
+  assert.ok(!ids.includes('seedance-2.5'));
+  assert.ok(!ids.includes('seedream-5-0-pro'));
+  assert.ok(!ids.includes('text-embedding-3-large'));
+});
+
+test('saveAuthProfile & loadAuthProfile persist Modelseed account profile safely in isolated temp home', () => {
+  const tmpHome = mkdtempSync(join(tmpdir(), 'rea-auth-test-'));
+  try {
+    saveAuthProfile({
+      apiKey: 'sk-unit-test-only',
+      baseUrl: 'https://ruapi.modelseed.dev/v1',
+      account: { username: 'tester', email: 't@example.invalid' },
+      deviceId: 'dev123',
+      home: tmpHome,
+    });
+    const loaded = loadAuthProfile({ home: tmpHome });
+    assert.equal(loaded.apiKey, 'sk-unit-test-only');
+    assert.equal(loaded.account.username, 'tester');
+  } finally {
+    rmSync(tmpHome, { recursive: true, force: true });
+  }
 });
 
 test('buildOfficialReaCommand always invokes official rea-agents@latest', () => {

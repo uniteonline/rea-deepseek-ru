@@ -1,0 +1,40 @@
+{
+  "name": "rea-deepseek-ru",
+  "version": "1.0.0",
+  "description": "Russian-first transparent launcher, environment doctor, and Clean-Room prompt pack for official morluto/rea (rea-agents) paired with DeepSeek V4 via Modelseed or any OpenAI-compatible API.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/uniteonline/rea-deepseek-ru.git"
+  },
+  "homepage": "https://modelseed.dev/rea-deepseek/",
+  "keywords": [
+    "rea",
+    "rea-agents",
+    "reverse-engineering",
+    "deepseek",
+    "mcp",
+    "opencode",
+    "claude-code",
+    "codex",
+    "modelseed",
+    "russian"
+  ],
+  "bin": {
+    "rea-deepseek": "./bin/rea-deepseek.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "doctor": "node bin/rea-deepseek.mjs doctor"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md",
+    "LICENSE"
+  ]
+}

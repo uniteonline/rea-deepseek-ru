@@ -1,6 +1,6 @@
 {
   "name": "rea-deepseek-ru",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Russian-first transparent launcher, environment doctor, and Clean-Room prompt pack for official morluto/rea (rea-agents) paired with DeepSeek V4 via Modelseed or any OpenAI-compatible API.",
   "type": "module",
   "license": "MIT",

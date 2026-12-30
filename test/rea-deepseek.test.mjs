@@ -10,6 +10,7 @@ import {
   buildOpenCodeConfigPatch,
   installPromptPacks,
   normalizeBaseUrl,
+  resolveNpxInvocation,
   writeOpenCodeConfig,
 } from '../lib/setup.mjs';
 
@@ -60,6 +61,13 @@ test('buildOfficialReaCommand always invokes official rea-agents@latest', () => 
     command: 'npx',
     args: ['--yes', 'rea-agents@latest', 'setup'],
   });
+});
+
+test('resolveNpxInvocation binds PATH to selected Node dir without shell:true', () => {
+  const inv = resolveNpxInvocation(process.execPath, ['-y', 'rea-agents@latest', 'mcp']);
+  assert.ok(inv.command);
+  assert.ok(Array.isArray(inv.args) && inv.args.includes('rea-agents@latest'));
+  assert.ok(inv.env.PATH.startsWith(join(process.execPath, '..')));
 });
 
 test('installPromptPacks & writeOpenCodeConfig write valid UTF-8 files in isolated temp home', () => {

@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { collectDiagnostics } from '../lib/env.mjs';
 import { buildEnglishPromptPack, buildRussianPromptPack, RECOMMENDED_MODELS } from '../lib/prompts.mjs';
-import { normalizeBaseUrl, runSetupFlow } from '../lib/setup.mjs';
+import { normalizeBaseUrl, runOfficialReaMcp, runSetupFlow } from '../lib/setup.mjs';
 
 function parseCliArgs(argv) {
   const args = {
@@ -106,6 +106,9 @@ ${t(lang, 'Команды:', 'Commands:')}
 
   rea-deepseek prompts [--lang ru|en]
       ${t(lang, 'Вывести готовые промпты для анализа Electron, сайтов/HAR и нативных бинарников', 'Print ready-to-paste Clean-Room prompts for Electron, Web/HAR, and native binaries')}
+
+  rea-deepseek mcp
+      ${t(lang, 'Запустить официальный MCP-сервер rea-agents@latest (stdio) на проверенной версии Node.js', 'Launch the official rea-agents@latest stdio MCP server pinned to the verified Node.js runtime')}
 `);
 }
 
@@ -199,6 +202,10 @@ async function main() {
     const url = normalizeBaseUrl(args.baseUrl || 'https://ruapi.modelseed.dev/v1');
     console.log(args.lang === 'en' ? buildEnglishPromptPack({ baseUrl: url }) : buildRussianPromptPack({ baseUrl: url }));
     return;
+  }
+  if (args.command === 'mcp') {
+    const exitCode = await runOfficialReaMcp();
+    process.exit(exitCode);
   }
   if (args.command === 'setup') {
     if (!args.auto && input.isTTY && args.preset === 'modelseed') {
